@@ -1,0 +1,13 @@
+# runtime-bestanden van ps5-agent.sh
+cmd.txt
+out.txt
+status.txt
+.ps5_ip
+
+# build-output (de release-ps5-ftp.elf blijft wel in de repo)
+build/
+*.o
+
+# python
+__pycache__/
+*.pyc
