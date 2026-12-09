@@ -1,10 +1,10 @@
-# runtime-bestanden van ps5-agent.sh
+# runtime files written by ps5-agent.sh
 cmd.txt
 out.txt
 status.txt
 .ps5_ip
 
-# build-output (de release-ps5-ftp.elf blijft wel in de repo)
+# build output (the released ps5-ftp.elf stays tracked)
 build/
 *.o
 
