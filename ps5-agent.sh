@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
-# ps5-agent — start dit ÉÉN keer en laat de terminal openstaan.
+# ps5-agent — start this ONCE and leave the terminal open.
 #
-# Zoekt je PS5 (via het UDP-baken) en voert jobs uit die Claude in "cmd.txt" zet.
-# Een job = één of meer regels, met als laatste regel exact:  END
-# (die markering voorkomt dat een half-geschreven bestand wordt uitgevoerd.)
+# Finds your PS5 (via the UDP beacon) and runs jobs that are placed in "cmd.txt"
+# in this folder. A job = one or more lines, with the last line being exactly:  END
+# (that marker prevents a half-written file from being executed.)
 #
-# Werkwoorden per regel:
+# Verbs, one per line:
 #   ftp <args...>        ->  python3 ps5fs.py --host <IP> <args>
-#   build <dir> [target] ->  make in <dir>; staat <dir> in /opt (alleen-lezen),
-#                            dan wordt hij eerst naar ./build/<naam> gekopieerd
-#   sample <naam> [tgt]  ->  bouw SDK-sample /opt/ps5-payload-sdk/samples/<naam>
-#   run <elf> [secs]     ->  stuur <elf> naar de elfldr (9021), vang output op (default 15s)
-#   runurl <url> [secs]  ->  laat de elfldr een payload van een URL draaien
-#   runfile <pad> [secs] ->  laat de elfldr een payload van console-opslag draaien
+#   build <dir> [target] ->  make in <dir>; if <dir> is in /opt (read-only),
+#                            it is first copied to ./build/<name>
+#   sample <name> [tgt]  ->  build SDK sample /opt/ps5-payload-sdk/samples/<name>
+#   run <elf> [secs]     ->  send <elf> to the elfldr (9021), capture output (default 15s)
+#   runurl <url> [secs]  ->  make the elfldr fetch and run a payload from a URL
+#   runfile <path> [secs]->  make the elfldr run a payload from console storage
 #
-# Resultaat -> out.txt (Claude leest dat). Starten: bash ps5-agent.sh  / Stoppen: Ctrl-C
-# Scope: alleen deze werkwoorden, geen willekeurige shell.
+# Result -> out.txt (read by the client). Start: bash ps5-agent.sh  / Stop: Ctrl-C
+# Scope: only these verbs run — no arbitrary shell.
 
 set -u
 cd "$(dirname "$0")"
@@ -38,8 +38,8 @@ get_ip() {
   echo "$ip"
 }
 
-# bouw in een schrijfbare map (kopieer indien nodig uit /opt); echo het elf-pad-dir
-build_dir() {  # $1=bronmap $2=target  -> zet BUILT_DIR
+# build in a writable dir (copy out of /opt if needed); sets BUILT_DIR
+build_dir() {  # $1=source dir $2=target
   local src="$1" tgt="${2:-}" bdir
   if [ -w "$src" ]; then
     bdir="$src"
@@ -52,7 +52,7 @@ build_dir() {  # $1=bronmap $2=target  -> zet BUILT_DIR
   make -C "$bdir" $tgt
   local rc=$?
   echo "--- .elf in $bdir ---"
-  ls -la "$bdir"/*.elf 2>/dev/null || echo "(geen .elf)"
+  ls -la "$bdir"/*.elf 2>/dev/null || echo "(no .elf)"
   BUILT_DIR="$bdir"
   return $rc
 }
@@ -66,15 +66,15 @@ if mode == "elf":
     try:
         payload = open(what, "rb").read()
     except OSError as e:
-        print(f"[kan elf niet openen: {e}]"); sys.exit(1)
+        print(f"[cannot open elf: {e}]"); sys.exit(1)
 else:
     payload = (what + "\n").encode()
 try:
     s = socket.create_connection((ip, port), timeout=10)
 except OSError as e:
-    print(f"[verbinden mislukt: {e}]"); sys.exit(1)
+    print(f"[connect failed: {e}]"); sys.exit(1)
 s.sendall(payload)
-print(f"[verstuurd: {len(payload)} bytes naar {ip}:{port}]")
+print(f"[sent: {len(payload)} bytes to {ip}:{port}]")
 s.settimeout(secs)
 buf = b""
 try:
@@ -87,9 +87,9 @@ except (socket.timeout, OSError):
 s.close()
 if buf:
     sys.stdout.write(buf.decode("latin-1", "replace"))
-    print(f"\n[socket-output: {len(buf)} bytes]")
+    print(f"\n[socket output: {len(buf)} bytes]")
 else:
-    print("[geen socket-output — payload draait wrsch. op de achtergrond; check PS5-scherm/klog]")
+    print("[no socket output — payload probably runs in the background; check PS5 screen/klog]")
 PY
 }
 
@@ -127,16 +127,16 @@ run_line() {
 }
 
 echo "== ps5-agent (dev v2) =="
-echo "map: $DIR   SDK: $PS5_PAYLOAD_SDK   loader-poort: $LOADER_PORT"
-echo "PS5 zoeken via baken ..."
+echo "dir: $DIR   SDK: $PS5_PAYLOAD_SDK   loader port: $LOADER_PORT"
+echo "Looking for the PS5 via the beacon ..."
 IP="$(get_ip)"
-echo "PS5 IP: ${IP:-onbekend}"
-echo "Klaar. Wacht op opdrachten (cmd.txt, afgesloten met END). Ctrl-C om te stoppen."
+echo "PS5 IP: ${IP:-unknown}"
+echo "Ready. Waiting for commands (cmd.txt, ending with END). Ctrl-C to stop."
 echo "idle $(date -Is)" > "$STATUS"
 
 while true; do
   if [ -f "$CMD" ]; then
-    # alleen verwerken als de job compleet is (laatste niet-lege regel == END)
+    # only process when the job is complete (last non-empty line == END)
     last="$(grep -v '^[[:space:]]*$' "$CMD" | tail -n1)"
     if [ "$last" != "END" ]; then
       sleep 1; continue
@@ -146,18 +146,18 @@ while true; do
     LINES=()
     for l in "${ALL[@]}"; do [ "$l" = "END" ] && continue; LINES+=("$l"); done
     [ -z "${IP:-}" ] && IP="$(get_ip)"
-    echo "-> job met ${#LINES[@]} regel(s)"
+    echo "-> job with ${#LINES[@]} line(s)"
     echo "running ($(date -Is))" > "$STATUS"
     {
       echo "=== job time: $(date -Is)  ps5_ip: ${IP:-?} ==="
       for ln in "${LINES[@]}"; do
-        echo ""; echo "===== regel: $ln ====="
+        echo ""; echo "===== line: $ln ====="
         run_line "$ln"
       done
-      echo ""; echo "=== job klaar ==="
+      echo ""; echo "=== job done ==="
     } > "$OUT" 2>&1
     echo "done $(date -Is)" > "$STATUS"
-    echo "   resultaat -> out.txt"
+    echo "   result -> out.txt"
   fi
   sleep 2
 done

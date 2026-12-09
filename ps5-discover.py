@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """
-ps5-discover - vangt het UDP-baken van ftp_payload op en geeft het IP van de PS5.
+ps5-discover - catches the UDP beacon from ftp_payload and reports the PS5's IP.
 
-De payload broadcast elke 2 sec "PS5FS:<ftp-poort>" op UDP-poort 1338.
-Dit hulpje luistert daarnaar en print het IP (en de poort) van de console,
-zodat je ps5fs.py meteen met het juiste IP kunt draaien. Raakt ps5fs.py niet aan.
+The payload broadcasts "PS5FS:<ftp-port>" every 2 seconds on UDP port 1338.
+This helper listens for it and prints the console's IP (and port), so you can
+run ps5fs.py with the right IP right away. Does not touch ps5fs.py.
 
-Gebruik:
-    ./ps5-discover.py                 # wacht op de PS5, print IP + poort
-    ./ps5-discover.py --export        # print alleen 'export PS5_IP=...'
-    eval "$(./ps5-discover.py --export)" && ./ps5fs.py ls /   # in één keer
-    ./ps5-discover.py --json          # machine-leesbaar
+Usage:
+    ./ps5-discover.py                 # wait for the PS5, print IP + port
+    ./ps5-discover.py --export        # print only 'export PS5_IP=...'
+    eval "$(./ps5-discover.py --export)" && ./ps5fs.py ls /   # all in one
+    ./ps5-discover.py --json          # machine-readable
 """
 import argparse
 import json
@@ -45,18 +45,18 @@ def discover(timeout, beacon_port):
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog="ps5-discover")
-    p.add_argument("--export", action="store_true", help="print alleen de export-regel")
-    p.add_argument("--json", action="store_true", help="JSON-uitvoer")
-    p.add_argument("--timeout", type=float, default=0, help="seconden wachten (0 = oneindig)")
+    p.add_argument("--export", action="store_true", help="print only the export line")
+    p.add_argument("--json", action="store_true", help="JSON output")
+    p.add_argument("--timeout", type=float, default=0, help="seconds to wait (0 = forever)")
     p.add_argument("--beacon-port", type=int, default=BEACON_PORT)
     args = p.parse_args(argv)
 
     if not (args.export or args.json):
-        print(f"Wachten op PS5-baken op UDP-poort {args.beacon_port} ...", file=sys.stderr)
+        print(f"Waiting for PS5 beacon on UDP port {args.beacon_port} ...", file=sys.stderr)
     try:
         r = discover(args.timeout or None, args.beacon_port)
     except socket.timeout:
-        print("Geen baken ontvangen (timeout). Draait de payload op de PS5?", file=sys.stderr)
+        print("No beacon received (timeout). Is the payload running on the PS5?", file=sys.stderr)
         return 1
 
     if args.json:
@@ -64,7 +64,7 @@ def main(argv=None):
     elif args.export:
         print(f"export PS5_IP={r['ip']}; export PS5_FTP_PORT={r['ftp_port']}")
     else:
-        print(f"PS5 gevonden: {r['ip']}  (FTP-poort {r['ftp_port']})", file=sys.stderr)
+        print(f"PS5 found: {r['ip']}  (FTP port {r['ftp_port']})", file=sys.stderr)
         print(r["ip"])
     return 0
 

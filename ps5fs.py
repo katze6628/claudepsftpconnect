@@ -1,33 +1,33 @@
 #!/usr/bin/env python3
 """
-ps5fs - bestandssysteem- en payload-toegang voor een gejailbreakte PS5 (Relapse/etaHEN e.d.)
+ps5fs - filesystem and payload access for a jailbroken PS5 (Relapse/etaHEN etc.)
 
-Alleen de Python-standaardbibliotheek. Geen pip nodig. Werkt op Linux (en elders).
+Python standard library only. No pip needed. Works on Linux (and elsewhere).
 
-De PS5 draait een FTP-server-payload (bv. etaHEN / ps5-ftp) die het hele
-bestandssysteem openzet, meestal op poort 1337, en een ELF-loader op poort 9021.
-Deze tool is de client-kant die daarmee praat.
+The PS5 runs an FTP server payload (e.g. etaHEN / ps5-ftp) that exposes the
+whole filesystem, usually on port 1337, and an ELF loader on port 9021.
+This tool is the client side that talks to it.
 
-Gebruik:
-    export PS5_IP=192.168.1.xx          # of geef --host mee bij elk commando
+Usage:
+    export PS5_IP=192.168.1.xx          # or pass --host with each command
     ./ps5fs.py info
     ./ps5fs.py ls /
     ./ps5fs.py tree /mnt/sandbox -d 2
     ./ps5fs.py get /system/xxx.txt ./xxx.txt
-    ./ps5fs.py pull /user/home ./backup-home     # recursieve back-up
+    ./ps5fs.py pull /user/home ./backup-home     # recursive backup
     ./ps5fs.py put ./homebrew.elf /data/homebrew.elf
-    ./ps5fs.py push ./payloads /data/payloads     # recursieve upload
-    ./ps5fs.py payload ./elfldr.elf               # ELF naar loader (poort 9021)
-    ./ps5fs.py shell                              # interactieve browser
-    ./ps5fs.py test                              # zelf-/verbindingstest
-    ./ps5fs.py --json ls /                        # machine-leesbare uitvoer
+    ./ps5fs.py push ./payloads /data/payloads     # recursive upload
+    ./ps5fs.py payload ./elfldr.elf               # send ELF to the loader (port 9021)
+    ./ps5fs.py shell                              # interactive browser
+    ./ps5fs.py test                              # self / connection test
+    ./ps5fs.py --json ls /                        # machine-readable output
 
-Elk commando accepteert:
-    --host IP       (standaard $PS5_IP)
-    --port N        FTP-poort (standaard 1337 of $PS5_FTP_PORT)
-    --payload-port N  ELF-loaderpoort (standaard 9021 of $PS5_PAYLOAD_PORT)
-    --timeout S     socket-timeout in seconden (standaard 10)
-    --json          machine-leesbare JSON op stdout i.p.v. tekst
+Every command accepts:
+    --host IP         (default $PS5_IP)
+    --port N          FTP port (default 1337 or $PS5_FTP_PORT)
+    --payload-port N  ELF loader port (default 9021 or $PS5_PAYLOAD_PORT)
+    --timeout S       socket timeout in seconds (default 10)
+    --json            machine-readable JSON on stdout instead of text
 """
 
 import argparse
@@ -45,7 +45,7 @@ DEFAULT_TIMEOUT = 10
 
 
 # ---------------------------------------------------------------------------
-# Uitvoer: tekst voor mensen, JSON voor automatisering
+# Output: text for humans, JSON for automation
 # ---------------------------------------------------------------------------
 class Out:
     def __init__(self, as_json):
@@ -68,7 +68,7 @@ class Out:
             print(f"\033[31m{msg}\033[0m", file=sys.stderr)
 
     def result(self, obj, human=None):
-        """Eindresultaat van een commando."""
+        """Final result of a command."""
         if self.as_json:
             print(json.dumps(obj, ensure_ascii=False, indent=2))
         elif human is not None:
@@ -76,7 +76,7 @@ class Out:
 
 
 # ---------------------------------------------------------------------------
-# FTP-verbinding met robuuste listing
+# FTP connection with robust listing
 # ---------------------------------------------------------------------------
 class PS5FTP:
     def __init__(self, host, port, timeout, out):
@@ -89,12 +89,12 @@ class PS5FTP:
     def connect(self):
         if not self.host:
             raise RuntimeError(
-                "Geen host. Zet PS5_IP of geef --host mee (bv. --host 192.168.1.50)."
+                "No host. Set PS5_IP or pass --host (e.g. --host 192.168.1.50)."
             )
-        self.out.info(f"Verbinden met {self.host}:{self.port} ...")
+        self.out.info(f"Connecting to {self.host}:{self.port} ...")
         self.ftp = ftplib.FTP()
         self.ftp.connect(self.host, self.port, timeout=self.timeout)
-        # PS5-FTP-servers negeren login meestal, maar vragen er soms wel om.
+        # PS5 FTP servers usually ignore login, but sometimes ask for it.
         try:
             self.ftp.login()  # anonymous
         except ftplib.error_perm:
@@ -103,7 +103,7 @@ class PS5FTP:
             self.ftp.set_pasv(True)
         except Exception:
             pass
-        self.out.ok(f"Verbonden ({self._welcome()})")
+        self.out.ok(f"Connected ({self._welcome()})")
         return self
 
     def _welcome(self):
@@ -129,11 +129,11 @@ class PS5FTP:
     # --- listing -----------------------------------------------------------
     def listdir(self, path):
         """
-        Geeft een lijst van dicts: {name, path, type: file|dir, size}.
-        Probeert MLSD, valt terug op LIST-parsing, dan op NLST + cwd-probe.
+        Returns a list of dicts: {name, path, type: file|dir, size}.
+        Tries MLSD, falls back to LIST parsing, then to NLST + cwd probe.
         """
         path = path or "/"
-        # 1) MLSD (meest betrouwbaar als de server het ondersteunt)
+        # 1) MLSD (most reliable when the server supports it)
         try:
             entries = []
             for name, facts in self.ftp.mlsd(path):
@@ -148,7 +148,7 @@ class PS5FTP:
         except (ftplib.error_perm, ftplib.error_proto, AttributeError, OSError):
             pass
 
-        # 2) LIST (unix-stijl parsen)
+        # 2) LIST (parse unix style)
         lines = []
         try:
             self.ftp.cwd(path)
@@ -160,7 +160,7 @@ class PS5FTP:
         except (ftplib.error_perm, ftplib.error_proto, OSError):
             pass
 
-        # 3) NLST + per item proberen in te cwd'en om dir/file te bepalen
+        # 3) NLST + try to cwd into each item to tell dir from file
         try:
             names = self.ftp.nlst(path)
         except (ftplib.error_perm, OSError):
@@ -192,7 +192,7 @@ class PS5FTP:
         return path + "/" + name
 
     def _parse_list_line(self, path, line):
-        # typische unix LIST-regel: "drwxr-xr-x 1 user grp 4096 Jan 1 12:00 naam"
+        # typical unix LIST line: "drwxr-xr-x 1 user grp 4096 Jan 1 12:00 name"
         parts = line.split(None, 8)
         if len(parts) < 9:
             return None
@@ -238,7 +238,7 @@ class PS5FTP:
         return size
 
     def ensure_remote_dir(self, path):
-        """Maak remote mappen aan (MKD), negeer als ze al bestaan."""
+        """Create remote directories (MKD), ignore if they already exist."""
         parts = [p for p in path.split("/") if p]
         cur = ""
         for p in parts:
@@ -246,10 +246,10 @@ class PS5FTP:
             try:
                 self.ftp.mkd(cur)
             except ftplib.error_perm:
-                pass  # bestaat waarschijnlijk al
+                pass  # probably already exists
 
     def pull(self, remote_dir, local_dir, max_depth=64):
-        """Recursieve download (back-up)."""
+        """Recursive download (backup)."""
         stats = {"files": 0, "bytes": 0, "errors": []}
         items = self.tree(remote_dir, max_depth)
         base = remote_dir.rstrip("/")
@@ -269,11 +269,11 @@ class PS5FTP:
                     self.out.info(f"  ↓ {it['path']}  ({n} bytes)")
                 except Exception as e:
                     stats["errors"].append({"path": it["path"], "error": str(e)})
-                    self.out.warn(f"  ! fout bij {it['path']}: {e}")
+                    self.out.warn(f"  ! error on {it['path']}: {e}")
         return stats
 
     def push(self, local_dir, remote_dir):
-        """Recursieve upload."""
+        """Recursive upload."""
         stats = {"files": 0, "bytes": 0, "errors": []}
         local_dir = os.path.abspath(local_dir)
         for root, dirs, files in os.walk(local_dir):
@@ -290,12 +290,12 @@ class PS5FTP:
                     self.out.info(f"  ↑ {lp} -> {rp}  ({n} bytes)")
                 except Exception as e:
                     stats["errors"].append({"path": lp, "error": str(e)})
-                    self.out.warn(f"  ! fout bij {lp}: {e}")
+                    self.out.warn(f"  ! error on {lp}: {e}")
         return stats
 
 
 # ---------------------------------------------------------------------------
-# ELF-payload sturen naar de loader (ruwe TCP, meestal poort 9021)
+# Send an ELF payload to the loader (raw TCP, usually port 9021)
 # ---------------------------------------------------------------------------
 def send_payload(host, port, elf_path, timeout, out):
     size = os.path.getsize(elf_path)
@@ -307,7 +307,7 @@ def send_payload(host, port, elf_path, timeout, out):
         s.settimeout(timeout)
         s.sendall(data)
         sent = len(data)
-        # sommige loaders sturen een korte status terug; best-effort lezen
+        # some loaders send back a short status; best-effort read
         reply = b""
         try:
             s.settimeout(2)
@@ -326,20 +326,20 @@ def check_port(host, port, timeout):
 
 
 # ---------------------------------------------------------------------------
-# Commando's
+# Commands
 # ---------------------------------------------------------------------------
 def cmd_info(args, out):
     host = args.host
     res = {"host": host, "ftp_port": args.port, "payload_port": args.payload_port, "ports": {}}
     if not host:
-        out.err("Geen host opgegeven (PS5_IP of --host).")
+        out.err("No host given (PS5_IP or --host).")
         res["error"] = "no host"
         out.result(res)
         return 1
     for label, p in (("ftp", args.port), ("payload", args.payload_port)):
         up = check_port(host, p, args.timeout)
         res["ports"][label] = {"port": p, "open": up}
-        (out.ok if up else out.warn)(f"{label}:{p}  {'OPEN' if up else 'dicht/onbereikbaar'}")
+        (out.ok if up else out.warn)(f"{label}:{p}  {'OPEN' if up else 'closed/unreachable'}")
     out.result(res)
     return 0
 
@@ -364,7 +364,7 @@ def cmd_tree(args, out):
             indent = "  " * it.get("depth", 0)
             mark = "/" if it["type"] == "dir" else ""
             if it["type"] == "error":
-                print(f"{indent}[fout] {it['path']}: {it['error']}")
+                print(f"{indent}[error] {it['path']}: {it['error']}")
             else:
                 print(f"{indent}{it['name']}{mark}")
     out.result({"root": args.path, "items": items})
@@ -374,7 +374,7 @@ def cmd_tree(args, out):
 def cmd_get(args, out):
     with PS5FTP(args.host, args.port, args.timeout, out) as c:
         n = c.download(args.remote, args.local)
-    out.ok(f"Gedownload: {args.remote} -> {args.local} ({n} bytes)")
+    out.ok(f"Downloaded: {args.remote} -> {args.local} ({n} bytes)")
     out.result({"remote": args.remote, "local": args.local, "bytes": n})
     return 0
 
@@ -382,7 +382,7 @@ def cmd_get(args, out):
 def cmd_put(args, out):
     with PS5FTP(args.host, args.port, args.timeout, out) as c:
         n = c.upload(args.local, args.remote)
-    out.ok(f"Geüpload: {args.local} -> {args.remote} ({n} bytes)")
+    out.ok(f"Uploaded: {args.local} -> {args.remote} ({n} bytes)")
     out.result({"local": args.local, "remote": args.remote, "bytes": n})
     return 0
 
@@ -390,8 +390,8 @@ def cmd_put(args, out):
 def cmd_pull(args, out):
     with PS5FTP(args.host, args.port, args.timeout, out) as c:
         stats = c.pull(args.remote, args.local, args.depth)
-    out.ok(f"Back-up klaar: {stats['files']} bestanden, {stats['bytes']} bytes, "
-           f"{len(stats['errors'])} fouten")
+    out.ok(f"Backup done: {stats['files']} files, {stats['bytes']} bytes, "
+           f"{len(stats['errors'])} errors")
     out.result({"remote": args.remote, "local": args.local, **stats})
     return 0
 
@@ -399,37 +399,37 @@ def cmd_pull(args, out):
 def cmd_push(args, out):
     with PS5FTP(args.host, args.port, args.timeout, out) as c:
         stats = c.push(args.local, args.remote)
-    out.ok(f"Upload klaar: {stats['files']} bestanden, {stats['bytes']} bytes, "
-           f"{len(stats['errors'])} fouten")
+    out.ok(f"Upload done: {stats['files']} files, {stats['bytes']} bytes, "
+           f"{len(stats['errors'])} errors")
     out.result({"local": args.local, "remote": args.remote, **stats})
     return 0
 
 
 def cmd_payload(args, out):
     res = send_payload(args.host, args.payload_port, args.elf, args.timeout, out)
-    out.ok(f"Payload verstuurd ({res['sent']} bytes)"
-           + (f", antwoord: {res['reply']}" if res["reply"] else ""))
+    out.ok(f"Payload sent ({res['sent']} bytes)"
+           + (f", reply: {res['reply']}" if res["reply"] else ""))
     out.result(res)
     return 0
 
 
 def cmd_test(args, out):
-    """Verbindings-/zelftest, bruikbaar voor geautomatiseerd testen."""
+    """Connection / self test, usable for automated testing."""
     report = {"host": args.host, "checks": [], "ok": True}
 
     def add(name, ok, detail=""):
         report["checks"].append({"name": name, "ok": bool(ok), "detail": detail})
         if not ok:
             report["ok"] = False
-        (out.ok if ok else out.err)(f"[{'OK ' if ok else 'FOUT'}] {name} {detail}")
+        (out.ok if ok else out.err)(f"[{'OK  ' if ok else 'FAIL'}] {name} {detail}")
 
     if not args.host:
-        add("host opgegeven", False, "zet PS5_IP of --host")
+        add("host given", False, "set PS5_IP or --host")
         out.result(report)
         return 1
-    add("host opgegeven", True, args.host)
-    add(f"ftp-poort {args.port} bereikbaar", check_port(args.host, args.port, args.timeout))
-    add(f"payload-poort {args.payload_port} bereikbaar",
+    add("host given", True, args.host)
+    add(f"ftp port {args.port} reachable", check_port(args.host, args.port, args.timeout))
+    add(f"payload port {args.payload_port} reachable",
         check_port(args.host, args.payload_port, args.timeout))
 
     if report["checks"][1]["ok"]:
@@ -445,10 +445,10 @@ def cmd_test(args, out):
 
 
 def cmd_shell(args, out):
-    """Simpele interactieve browser."""
+    """Simple interactive browser."""
     c = PS5FTP(args.host, args.port, args.timeout, out).connect()
     cwd = "/"
-    print("ps5fs shell — commando's: ls, cd <pad>, get <remote> [local], "
+    print("ps5fs shell — commands: ls, cd <path>, get <remote> [local], "
           "put <local> <remote>, pwd, quit")
     try:
         while True:
@@ -485,51 +485,51 @@ def cmd_shell(args, out):
                 n = c.upload(local, remote)
                 print(f"-> {remote} ({n} bytes)")
             else:
-                print("onbekend commando")
+                print("unknown command")
     finally:
         c.close()
     return 0
 
 
 # ---------------------------------------------------------------------------
-# Argumenten
+# Arguments
 # ---------------------------------------------------------------------------
 def build_parser():
-    p = argparse.ArgumentParser(prog="ps5fs", description="PS5 bestands- en payloadtoegang")
-    p.add_argument("--host", default=os.environ.get("PS5_IP"), help="PS5 IP (of $PS5_IP)")
-    p.add_argument("--port", type=int, default=DEFAULT_FTP_PORT, help="FTP-poort")
-    p.add_argument("--payload-port", type=int, default=DEFAULT_PAYLOAD_PORT, help="ELF-loaderpoort")
+    p = argparse.ArgumentParser(prog="ps5fs", description="PS5 filesystem and payload access")
+    p.add_argument("--host", default=os.environ.get("PS5_IP"), help="PS5 IP (or $PS5_IP)")
+    p.add_argument("--port", type=int, default=DEFAULT_FTP_PORT, help="FTP port")
+    p.add_argument("--payload-port", type=int, default=DEFAULT_PAYLOAD_PORT, help="ELF loader port")
     p.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT)
-    p.add_argument("--json", action="store_true", help="JSON-uitvoer")
+    p.add_argument("--json", action="store_true", help="JSON output")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("info", help="poortcheck/overzicht").set_defaults(fn=cmd_info)
+    sub.add_parser("info", help="port check / overview").set_defaults(fn=cmd_info)
 
-    s = sub.add_parser("ls", help="map tonen"); s.add_argument("path", nargs="?", default="/")
+    s = sub.add_parser("ls", help="list a directory"); s.add_argument("path", nargs="?", default="/")
     s.set_defaults(fn=cmd_ls)
 
-    s = sub.add_parser("tree", help="recursief tonen")
+    s = sub.add_parser("tree", help="recursive listing")
     s.add_argument("path", nargs="?", default="/"); s.add_argument("-d", "--depth", type=int, default=2)
     s.set_defaults(fn=cmd_tree)
 
-    s = sub.add_parser("get", help="bestand downloaden")
+    s = sub.add_parser("get", help="download a file")
     s.add_argument("remote"); s.add_argument("local"); s.set_defaults(fn=cmd_get)
 
-    s = sub.add_parser("put", help="bestand uploaden")
+    s = sub.add_parser("put", help="upload a file")
     s.add_argument("local"); s.add_argument("remote"); s.set_defaults(fn=cmd_put)
 
-    s = sub.add_parser("pull", help="map recursief downloaden (back-up)")
+    s = sub.add_parser("pull", help="recursive download (backup)")
     s.add_argument("remote"); s.add_argument("local"); s.add_argument("-d", "--depth", type=int, default=64)
     s.set_defaults(fn=cmd_pull)
 
-    s = sub.add_parser("push", help="map recursief uploaden")
+    s = sub.add_parser("push", help="recursive upload")
     s.add_argument("local"); s.add_argument("remote"); s.set_defaults(fn=cmd_push)
 
-    s = sub.add_parser("payload", help="ELF naar loader sturen")
+    s = sub.add_parser("payload", help="send an ELF to the loader")
     s.add_argument("elf"); s.set_defaults(fn=cmd_payload)
 
-    sub.add_parser("shell", help="interactieve browser").set_defaults(fn=cmd_shell)
-    sub.add_parser("test", help="verbindings-/zelftest").set_defaults(fn=cmd_test)
+    sub.add_parser("shell", help="interactive browser").set_defaults(fn=cmd_shell)
+    sub.add_parser("test", help="connection / self test").set_defaults(fn=cmd_test)
     return p
 
 
@@ -539,10 +539,10 @@ def main(argv=None):
     try:
         return args.fn(args, out)
     except KeyboardInterrupt:
-        out.err("afgebroken")
+        out.err("aborted")
         return 130
     except Exception as e:
-        out.err(f"Fout: {e}")
+        out.err(f"Error: {e}")
         if args.json:
             print(json.dumps({"error": str(e)}, ensure_ascii=False))
         return 1

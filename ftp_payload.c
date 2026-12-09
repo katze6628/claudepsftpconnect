@@ -1,16 +1,16 @@
 /*
- * ps5-ftp-payload — een simpele FTP-server als PS5-payload (.elf)
+ * ps5-ftp-payload — a simple FTP server as a PS5 payload (.elf)
  *
- * Draait op een gejailbreakte PS5 (Relapse/etaHEN, fw 7.00-13.60). Je stuurt
- * dit als ELF naar de loader (poort 9021). Daarna:
- *   - luistert hij op poort 1337 (FTP) en zet het hele bestandssysteem open;
- *   - zendt hij elke 2 sec een UDP-baken op de broadcast (poort 1338) uit,
- *     zodat ps5fs.py / ps5-discover.py de console automatisch vinden na reboot.
+ * Runs on a jailbroken PS5 (Relapse/etaHEN, fw 7.00-13.60; tested on 13.60).
+ * You send this as an ELF to the loader (port 9021). After that it:
+ *   - listens on port 1337 (FTP) and exposes the whole filesystem;
+ *   - broadcasts a UDP beacon every 2 seconds (port 1338) so that
+ *     ps5fs.py / ps5-discover.py can find the console automatically after a reboot.
  *
- * Praat met de meegeleverde client ps5fs.py (LIST/RETR/STOR/CWD/MKD, passief).
+ * Talks to the included client ps5fs.py (LIST/RETR/STOR/CWD/MKD, passive mode).
  *
- * Alleen standaard BSD-sockets + POSIX. Compileert met de PS5 Payload SDK
- * (prospero-clang) én met gewone gcc op Linux (voor testen).
+ * Plain BSD sockets + POSIX only. Builds with the PS5 Payload SDK
+ * (prospero-clang) and with regular gcc on Linux (for testing).
  */
 
 #include <sys/types.h>
@@ -34,10 +34,10 @@
 #ifndef BEACON_PORT
 #define BEACON_PORT 1338
 #endif
-#define BEACON_MSG "PS5FS:" /* gevolgd door het FTP-poortnummer */
+#define BEACON_MSG "PS5FS:" /* followed by the FTP port number */
 
 /* ------------------------------------------------------------------ */
-/* kleine helpers                                                     */
+/* small helpers                                                      */
 /* ------------------------------------------------------------------ */
 static void sendstr(int fd, const char *s) {
     write(fd, s, strlen(s));
@@ -49,7 +49,7 @@ static void sendf(int fd, const char *fmt, int n) {
     write(fd, buf, len);
 }
 
-/* lees 1 regel (tot \n) van de controleverbinding; strip \r\n */
+/* read one line (up to \n) from the control connection; strip \r\n */
 static int readline(int fd, char *buf, int max) {
     int i = 0;
     char c;
@@ -63,7 +63,7 @@ static int readline(int fd, char *buf, int max) {
     return i;
 }
 
-/* voeg pad samen op basis van huidige dir; behandelt absoluut/".." simpel */
+/* join a path relative to the current dir; handles absolute / ".." simply */
 static void resolve(const char *cwd, const char *arg, char *out, int max) {
     if (!arg || !*arg) { snprintf(out, max, "%s", cwd); return; }
     if (arg[0] == '/') { snprintf(out, max, "%s", arg); }
@@ -77,16 +77,16 @@ static void resolve(const char *cwd, const char *arg, char *out, int max) {
         if (strcmp(cwd, "/") == 0) snprintf(out, max, "/%s", arg);
         else snprintf(out, max, "%s/%s", cwd, arg);
     }
-    /* trailing slash weghalen (behalve root) */
+    /* drop trailing slash (except root) */
     int l = strlen(out);
     while (l > 1 && out[l - 1] == '/') out[--l] = 0;
 }
 
 /* ------------------------------------------------------------------ */
-/* passieve datapoort                                                 */
+/* passive data port                                                  */
 /* ------------------------------------------------------------------ */
-/* opent een nieuwe luisterende socket op een vrije poort; geeft fd en
- * schrijft de poort in *port. Sluit de vorige pasv-socket als die er is. */
+/* open a new listening socket on a free port; returns fd and writes the
+ * port into *port. Closes the previous pasv socket if there is one. */
 static int open_pasv(int *pasv_fd, int *port) {
     if (*pasv_fd >= 0) { close(*pasv_fd); *pasv_fd = -1; }
     int s = socket(AF_INET, SOCK_STREAM, 0);
@@ -97,7 +97,7 @@ static int open_pasv(int *pasv_fd, int *port) {
     memset(&a, 0, sizeof a);
     a.sin_family = AF_INET;
     a.sin_addr.s_addr = INADDR_ANY;
-    a.sin_port = 0; /* kernel kiest vrije poort */
+    a.sin_port = 0; /* kernel picks a free port */
     if (bind(s, (struct sockaddr *)&a, sizeof a) < 0) { close(s); return -1; }
     if (listen(s, 1) < 0) { close(s); return -1; }
     socklen_t al = sizeof a;
@@ -107,7 +107,7 @@ static int open_pasv(int *pasv_fd, int *port) {
     return s;
 }
 
-/* accepteer de dataverbinding die de client opzet */
+/* accept the data connection the client opens */
 static int accept_data(int pasv_fd) {
     struct sockaddr_in a;
     socklen_t al = sizeof a;
@@ -115,7 +115,7 @@ static int accept_data(int pasv_fd) {
 }
 
 /* ------------------------------------------------------------------ */
-/* LIST (unix ls -l stijl, zodat de client het parseert)              */
+/* LIST (unix ls -l style, so the client can parse it)                */
 /* ------------------------------------------------------------------ */
 static void do_list(int data, const char *path, int names_only) {
     DIR *d = opendir(path);
@@ -138,7 +138,7 @@ static void do_list(int data, const char *path, int names_only) {
             size = (long)st.st_size;
             if (S_ISDIR(st.st_mode)) type = 'd';
         }
-        /* 9 velden: perms links owner group size Mon DD HH:MM naam */
+        /* 9 fields: perms links owner group size Mon DD HH:MM name */
         int l = snprintf(line, sizeof line,
                          "%c%s 1 ps5 ps5 %ld Jan 01 00:00 %s\r\n",
                          type, perms, size, e->d_name);
@@ -185,14 +185,14 @@ static int do_stor(int data, const char *path) {
 }
 
 /* ------------------------------------------------------------------ */
-/* één FTP-sessie afhandelen                                          */
+/* handle one FTP session                                             */
 /* ------------------------------------------------------------------ */
 static void handle_session(int ctl) {
     char cwd[1024] = "/";
     char cmd[2048], arg[2048], path[2048];
     int pasv_fd = -1, port = 0;
 
-    /* IP van onze kant van de controleverbinding -> voor PASV-antwoord */
+    /* our side of the control connection -> used for the PASV reply */
     struct sockaddr_in local;
     socklen_t ll = sizeof local;
     getsockname(ctl, (struct sockaddr *)&local, &ll);
@@ -205,11 +205,11 @@ static void handle_session(int ctl) {
         if (n < 0) break;
         if (n == 0) continue;
 
-        /* splits commando en argument */
+        /* split command and argument */
         arg[0] = 0;
         char *sp = strchr(cmd, ' ');
         if (sp) { *sp = 0; snprintf(arg, sizeof arg, "%s", sp + 1); }
-        /* commando naar uppercase */
+        /* uppercase the command */
         for (char *p = cmd; *p; p++) if (*p >= 'a' && *p <= 'z') *p -= 32;
 
         if (!strcmp(cmd, "USER")) {
@@ -239,7 +239,7 @@ static void handle_session(int ctl) {
             snprintf(cwd, sizeof cwd, "%s", path);
             sendstr(ctl, "250 ok\r\n");
         } else if (!strcmp(cmd, "MLSD")) {
-            /* niet ondersteund -> client valt terug op LIST */
+            /* not supported -> client falls back to LIST */
             sendstr(ctl, "502 not implemented\r\n");
         } else if (!strcmp(cmd, "PASV")) {
             if (open_pasv(&pasv_fd, &port) < 0) {
@@ -316,7 +316,7 @@ static void handle_session(int ctl) {
 }
 
 /* ------------------------------------------------------------------ */
-/* UDP-baken: broadcast "PS5FS:1337" zodat de client ons vindt         */
+/* UDP beacon: broadcast "PS5FS:1337" so the client can find us        */
 /* ------------------------------------------------------------------ */
 static void beacon_loop(void) {
     int s = socket(AF_INET, SOCK_DGRAM, 0);
@@ -338,9 +338,9 @@ static void beacon_loop(void) {
 
 /* ------------------------------------------------------------------ */
 int main(void) {
-    signal(SIGPIPE, SIG_IGN); /* client die wegvalt mag ons niet doden */
+    signal(SIGPIPE, SIG_IGN); /* a client dropping out must not kill us */
 
-    /* baken in een apart proces */
+    /* beacon in a separate process */
     pid_t pid = fork();
     if (pid == 0) { beacon_loop(); _exit(0); }
 
@@ -361,11 +361,11 @@ int main(void) {
         socklen_t cl = sizeof c;
         int ctl = accept(srv, (struct sockaddr *)&c, &cl);
         if (ctl < 0) continue;
-        /* elke sessie in een kindproces, zodat meerdere clients kunnen */
+        /* each session in a child process, so multiple clients can connect */
         pid_t p = fork();
         if (p == 0) { close(srv); handle_session(ctl); _exit(0); }
         close(ctl);
-        while (waitpid(-1, NULL, WNOHANG) > 0) {} /* zombies opruimen */
+        while (waitpid(-1, NULL, WNOHANG) > 0) {} /* reap zombies */
     }
     return 0;
 }

@@ -1,42 +1,48 @@
 # claudepsftpconnect
 
-Bladeren door, back-uppen van en payloads sturen naar een **gejailbreakte PlayStation 5**, vanaf je pc — met automatische ontdekking van de console en een agent waarmee je het geheel kunt automatiseren.
+Browse, back up, and send payloads to a **jailbroken PlayStation 5** from your PC — with automatic discovery of the console and an agent for automating the whole thing.
 
-> Voor je **eigen** console. Dit project is homebrew-gereedschap (bestandsbeheer + payload-loader). Het bevat geen tools om games te decrypten, te rippen of DRM te omzeilen.
+> For your **own** console. This is homebrew tooling (file access + a payload loader). It contains **no** tools to decrypt or rip games or to bypass DRM.
 
-## Hoe het werkt
+## ⚠️ Tested firmware / support
 
-Een PS5-payload (`ftp_payload.c` → `ps5-ftp.elf`) draait op de console en zet een FTP-server open op poort **1337**. Daarnaast zendt hij elke 2 seconden een UDP-baken uit (poort **1338**), zodat de pc-kant de console automatisch vindt — ook nadat het IP na een reboot verandert. Op de pc praat de client `ps5fs.py` over FTP met die server.
+- **Only tested on PS5 system software 13.60** (on a single CFI-2016 console).
+- **No other firmware versions are officially supported.** They may work, but this is untested — use them at your own risk.
+- The project assumes the console is already jailbroken (e.g. via Relapse, which covers 7.00–13.60) with [ps5-payload-elfldr](https://github.com/ps5-payload-dev/elfldr) running. Setting up the jailbreak itself is out of scope here.
+
+## How it works
+
+A PS5 payload (`ftp_payload.c` → `ps5-ftp.elf`) runs on the console and opens an FTP server on port **1337**. It also broadcasts a small UDP beacon every 2 seconds (port **1338**) so the PC side can find the console automatically — including after the IP changes on a reboot. On the PC, the client `ps5fs.py` talks to that FTP server.
 
 ```
-   PS5 (jailbroken)                         pc
+   PS5 (jailbroken)                         PC
  ┌────────────────────┐   FTP 1337    ┌─────────────────────┐
  │  ps5-ftp.elf        │◀─────────────│  ps5fs.py (client)   │
- │   • FTP-server      │              │  ps5-discover.py     │
- │   • UDP-baken 1338  │──broadcast──▶│  ps5-agent.sh        │
+ │   • FTP server      │              │  ps5-discover.py     │
+ │   • UDP beacon 1338 │──broadcast──▶│  ps5-agent.sh        │
  └────────────────────┘              └─────────────────────┘
         ▲ elfldr 9021
-        └── payload wordt hierheen gestuurd
+        └── payload is sent here
 ```
 
-## Onderdelen
+## Components
 
-| Bestand | Kant | Doel |
-|---------|------|------|
-| `ftp_payload.c` | PS5 | Broncode van de payload: FTP-server + UDP-baken (alleen BSD-sockets/POSIX) |
-| `Makefile` | PS5 | Bouwt `ps5-ftp.elf` met de PS5 Payload SDK |
-| `ps5-ftp.elf` | PS5 | Voorgebouwde payload (reproduceerbaar via de `Makefile`) |
-| `ps5fs.py` | pc | FTP-client: `info`, `ls`, `tree`, `get`, `put`, `pull`, `push`, `payload`, `shell`, `test` |
-| `ps5-discover.py` | pc | Vangt het UDP-baken op en geeft het IP van de console |
-| `ps5-agent.sh` | pc | Draait opdrachten uit `cmd.txt` (ftp/build/run) en logt naar `out.txt` — voor automatisering |
+| File | Side | Purpose |
+|------|------|---------|
+| `ftp_payload.c` | PS5 | Source of the payload: FTP server + UDP beacon (plain BSD sockets / POSIX only) |
+| `Makefile` | PS5 | Builds `ps5-ftp.elf` with the PS5 Payload SDK |
+| `ps5-ftp.elf` | PS5 | Prebuilt payload (reproducible via the `Makefile`) |
+| `ps5fs.py` | PC | FTP client: `info`, `ls`, `tree`, `get`, `put`, `pull`, `push`, `payload`, `shell`, `test` |
+| `ps5-discover.py` | PC | Listens for the UDP beacon and reports the console's IP |
+| `ps5-agent.sh` | PC | Runs commands from `cmd.txt` (ftp/build/run) and logs to `out.txt` — for automation |
 
-## Vereisten
+## Requirements
 
-- Een gejailbreakte PS5 (firmware **7.00–13.60**, bv. via Relapse) met **[ps5-payload-elfldr](https://github.com/ps5-payload-dev/elfldr)** actief (ELF-loader op poort 9021).
-- Python 3 op de pc (alleen standaardbibliotheek — geen `pip` nodig).
-- Alleen om de payload zelf te bouwen: de **[ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk)**.
+- A jailbroken PS5 with **[ps5-payload-elfldr](https://github.com/ps5-payload-dev/elfldr)** active (ELF loader on port 9021). Tested on firmware 13.60 only (see above).
+- Python 3 on the PC (standard library only — no `pip` needed).
+- Only to build the payload yourself: the **[ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk)**.
 
-## De payload bouwen (optioneel — `ps5-ftp.elf` is al meegeleverd)
+## Building the payload (optional — `ps5-ftp.elf` is included)
 
 ```bash
 sudo apt-get install bash clang-15 lld-15
@@ -46,17 +52,17 @@ export PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk
 make                       # -> ps5-ftp.elf
 ```
 
-## Gebruik
+## Usage
 
-**1. Payload naar de console sturen** (elfldr luistert op 9021):
+**1. Send the payload to the console** (elfldr listens on 9021):
 
 ```bash
 make send PS5_HOST=192.168.x.x
-# of handmatig:
+# or manually:
 nc -q0 192.168.x.x 9021 < ps5-ftp.elf
 ```
 
-**2. Verbinden vanaf de pc** (IP automatisch via het baken):
+**2. Connect from the PC** (IP found automatically via the beacon):
 
 ```bash
 eval "$(python3 ps5-discover.py --export)"
@@ -64,54 +70,59 @@ python3 ps5fs.py info
 python3 ps5fs.py ls /
 ```
 
-Of geef het IP met de hand mee:
+Or pass the IP by hand:
 
 ```bash
 python3 ps5fs.py --host 192.168.x.x ls /user/home
 ```
 
-**3. Veelgebruikte commando's:**
+**3. Common commands:**
 
 ```bash
-python3 ps5fs.py tree /user/home -d 3        # rondkijken
-python3 ps5fs.py pull /user/home ./backup    # back-up naar de pc
-python3 ps5fs.py put ./bestand /data/bestand # uploaden
-python3 ps5fs.py payload ./homebrew.elf      # ELF naar de loader (9021)
-python3 ps5fs.py shell                        # interactief: cd/ls/get/put
+python3 ps5fs.py tree /user/home -d 3        # browse
+python3 ps5fs.py pull /user/home ./backup    # back up to the PC
+python3 ps5fs.py put ./file /data/file        # upload
+python3 ps5fs.py payload ./homebrew.elf       # send an ELF to the loader (9021)
+python3 ps5fs.py shell                         # interactive: cd/ls/get/put
 ```
 
-## Automatiseren met de agent
+## Automating with the agent
 
-`ps5-agent.sh` start je één keer; daarna voert hij jobs uit die je (of een assistent) in `cmd.txt` zet, en schrijft het resultaat naar `out.txt`. Elke job eindigt met een regel `END`.
+Start `ps5-agent.sh` once; after that it runs jobs you (or an assistant) place in `cmd.txt` and writes the result to `out.txt`. Each job ends with a line `END`.
 
 ```bash
 bash ps5-agent.sh
 ```
 
-Voorbeeld van een `cmd.txt`:
+Example `cmd.txt`:
 
 ```
 ftp ls /user/home
-sample hello_stdio          # bouwt een SDK-sample
+sample hello_stdio          # builds an SDK sample
 run build/hello_stdio/hello_stdio.elf 8
 END
 ```
 
-Werkwoorden: `ftp <args>`, `build <dir> [target]`, `sample <naam>`, `run <elf> [sec]`, `runurl <url> [sec]`, `runfile <pad> [sec]`.
+Verbs: `ftp <args>`, `build <dir> [target]`, `sample <name>`, `run <elf> [sec]`, `runurl <url> [sec]`, `runfile <path> [sec]`.
 
-## Poorten
+## Ports
 
-| Poort | Dienst |
-|-------|--------|
-| 1337  | FTP-server (de payload) |
-| 1338  | UDP-baken (automatische ontdekking) |
-| 9021  | elfldr — payloads hierheen sturen |
+| Port | Service |
+|------|---------|
+| 1337 | FTP server (the payload) |
+| 1338 | UDP beacon (automatic discovery) |
+| 9021 | elfldr — send payloads here |
 
-## Opmerkingen
+## Limitations & honest notes
 
-- De jailbreak is *tethered*: hij overleeft geen herstart, dus na elke reboot moet je de kernel-exploit, elfldr en de payload opnieuw starten. Het baken zorgt dat de pc de console daarna weer vanzelf vindt.
-- Rechten: de FTP-server draait met de rechten die de payload van de loader krijgt. Afgeschermde systeempaden kunnen `550` geven.
+- **Only tested on firmware 13.60.** Anything else is untested; paths, APIs, and behaviour may differ on other versions.
+- **No authentication, no encryption.** The FTP server gives *anyone on your local network* full read/write access to the console's filesystem while it runs. The UDP beacon also announces the console on the LAN. Only run this on a network you trust, and stop the payload (reboot the console) when you're done.
+- **Tethered jailbreak.** It does not survive a reboot — after each restart you must re-run the kernel exploit, elfldr, and this payload. The beacon helps the PC rediscover the console afterwards.
+- **Permissions.** The FTP server runs with whatever privileges the loader grants it. Protected system paths may return `550`.
+- **The agent's `cmd.txt` is a local command channel.** It only invokes `ps5fs.py` and the build/run verbs (not arbitrary shell), but anyone who can write to that file in your project folder can drive it. Keep the folder private.
+- **Not exhaustively tested.** The client commands were exercised against this payload on 13.60; edge cases, other loaders, and other firmware are not covered.
+- **Jailbreaking carries risk** (instability, data loss, account bans). Use at your own risk; there is no warranty.
 
-## Licentie
+## License
 
-Zie [`LICENSE`](LICENSE).
+GNU Affero General Public License v3.0 — see [`LICENSE`](LICENSE).
